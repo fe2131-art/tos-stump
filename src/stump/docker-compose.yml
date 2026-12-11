@@ -1,0 +1,243 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official Stump image
+    # (aaronleopold/stump on
+    # Docker Hub, the upstream
+    # author's own image, linked
+    # from the upstream README),
+    # version-pinned to the
+    # 0.1.14 tag for amd64 and
+    # arm64 (verified from the
+    # Docker Hub API), not
+    # latest. The image is
+    # bundled unmodified.
+    # Stump is MIT licensed,
+    # bundled dependencies
+    # under their own licences,
+    # and the Stump name is a
+    # trademark of its owner
+    # (see the .lang, disclosed
+    # in all 26 languages). It
+    # is a comics, manga and
+    # digital book server with
+    # OPDS support in one
+    # container on this one
+    # port, with a built-in
+    # SQLite database and no
+    # external database. Put
+    # book files in the data
+    # folder (below) and add
+    # them as a library in the
+    # web UI.
+    image: aaronleopold/stump:0.1.14
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS data folder holds
+    # two subfolders: config
+    # (mounted at /config:
+    # Stump.toml, the SQLite
+    # database stump.db,
+    # thumbnails, cache and
+    # initial-password.txt) and
+    # data (mounted at /data:
+    # your book files).
+    # Privacy: anyone who can
+    # read the app data folder
+    # can read the initial
+    # password, the database
+    # and your books; keep the
+    # folder private and back
+    # it up. Deleting the app
+    # data folder deletes the
+    # config, database,
+    # credentials and books
+    # stored there, and a fresh
+    # random initial password
+    # is generated on the next
+    # start (disclosed in all
+    # 26 languages).
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/config:/config
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    # Web UI and OPDS port only
+    # (10801 inside the
+    # container, Stump's own
+    # port) at <NAS>:18470.
+    # Open http://<NAS>:18470/
+    # in a browser. Upstream
+    # creates the first
+    # administrator account on
+    # first use; this package
+    # instead creates it
+    # automatically on first
+    # start with a random
+    # password (see below), so
+    # no fixed credential
+    # exists and registration
+    # is then closed (verified
+    # live). Log in as user
+    # "admin" with the random
+    # password in
+    # config/initial-password.txt
+    # in the app data folder,
+    # then change it promptly.
+    # The connection is plain
+    # unencrypted HTTP, so
+    # credentials and books are
+    # readable on the network
+    # path: trusted LAN only,
+    # never expose it to the
+    # internet (see the .lang,
+    # disclosed in all 26
+    # languages). This is the
+    # only published port.
+    ports:
+      - "18470:10801"
+    # Timezone, a loopback
+    # proxy bypass, and the
+    # upstream PUID/PGID pair:
+    # the image entrypoint
+    # chowns the config and
+    # data folders to
+    # 1000:1000 and runs the
+    # server as that user.
+    # No credential is
+    # packaged; the initial
+    # password is generated on
+    # first start (below).
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+      - PUID=1000
+      - PGID=1000
+    # user: "0:0" is
+    # DELIBERATE for the start
+    # step only: the image
+    # declares user 0 and its
+    # entrypoint must chown
+    # /app, /config and /data
+    # to PUID/PGID (1000:1000)
+    # before it drops to that
+    # user with su and execs
+    # the server, so the
+    # server itself never runs
+    # as root. The wrapper
+    # below only starts that
+    # entrypoint and, on first
+    # start, creates the
+    # initial administrator
+    # through Stump's own
+    # registration API. Root
+    # only affects file
+    # ownership inside the
+    # mounted folders. No
+    # privileged mode, host
+    # networking or device
+    # access is needed (10801
+    # is above the privileged
+    # port range). This root
+    # reason is disclosed in
+    # the .lang in all 26
+    # languages and in the
+    # submission Remarks.
+    user: "0:0"
+    # Third-party API
+    # disclosure: by default
+    # this package makes no
+    # third-party API calls and
+    # sends no data off the
+    # NAS. Stump has optional
+    # metadata fetching from
+    # Hardcover, Open Library,
+    # AniList and ComicVine,
+    # and optional OIDC
+    # sign-in with an external
+    # identity provider; both
+    # are off by default and
+    # only contact the named
+    # service if the
+    # administrator configures
+    # them (metadata queries
+    # and any API key, or OIDC
+    # sign-in data, would then
+    # go to that service). No
+    # analytics or telemetry.
+    # This is disclosed in the
+    # .lang in all 26
+    # languages.
+    # Wrapper: start the
+    # upstream entrypoint
+    # (which chowns and drops
+    # to 1000:1000). On first
+    # start only (no marker
+    # file in /config), wait
+    # for the web UI, generate
+    # a random 32-hex-character
+    # password and create the
+    # initial administrator
+    # "admin" through Stump's
+    # own /api/v2/auth/register
+    # API, storing the password
+    # in initial-password.txt
+    # (mode 600). If an
+    # account already exists
+    # (restored data), the
+    # registration is refused
+    # and no password file is
+    # written. Existing files
+    # are never overwritten, so
+    # the password survives
+    # recreation. Proxy
+    # variables are cleared for
+    # the loopback calls so
+    # they never leave the NAS.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        /entrypoint.sh &
+        pid=$!
+        trap 'kill -TERM $pid 2>/dev/null; wait $pid; exit 0' TERM INT
+        if [ ! -e /config/.tos-initial-admin ]; then
+          i=0
+          up=0
+          while [ $i -lt 60 ]; do
+            if env http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= wget -q -O /dev/null http://127.0.0.1:10801/; then up=1; break; fi
+            i=$((i+1)); sleep 2
+          done
+          if [ "$up" = 1 ]; then
+            pw=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+            if env http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= wget -q -O /dev/null --header 'Content-Type: application/json' --post-data "{\"username\":\"admin\",\"password\":\"$pw\"}" http://127.0.0.1:10801/api/v2/auth/register; then
+              printf '%s' "$pw" > /config/initial-password.txt
+              chmod 600 /config/initial-password.txt
+              chown "${PUID:-1000}:${PGID:-1000}" /config/initial-password.txt 2>/dev/null || true
+            fi
+            touch /config/.tos-initial-admin
+          fi
+        fi
+        wait $pid
+    # Healthcheck: the image
+    # is distroless with
+    # BusyBox tools, so the
+    # probe uses its wget to
+    # fetch the web UI root on
+    # the loopback interface
+    # (proxy variables cleared
+    # so the request stays on
+    # the NAS): exit 0 when
+    # Stump answers HTTP 200,
+    # exit 1 when nothing
+    # listens (verified live).
+    healthcheck:
+      test: ["CMD", "/bin/sh", "-c", "env http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= wget -q -O /dev/null http://127.0.0.1:10801/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18470
+    protocol: http
